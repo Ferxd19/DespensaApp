@@ -1,0 +1,125 @@
+:root {
+  --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --color-bg: #FBF8F2;
+  --color-surface: #FFFFFF;
+  --color-cream: #F3EBDD;
+  --color-sage: #8FA68E;
+  --color-sage-light: #E3EBE0;
+  --color-accent: #2F4A3A;
+  --color-on-accent: #FFFFFF;
+  --color-text: #24312A;
+  --color-muted: #7A857D;
+  --color-line: #ECE5D6;
+  --color-warning: #B06A1E;
+  --color-warning-light: #FBEBD3;
+  --color-danger: #C4553F;
+  --shadow-card: 0 4px 18px rgba(47, 74, 58, 0.09);
+  color-scheme: light;
+  box-sizing: border-box;
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --color-bg: #141C17;
+    --color-surface: #1E2924;
+    --color-cream: #26332C;
+    --color-sage-light: #2B3B32;
+    --color-accent: #A9CDB0;
+    --color-on-accent: #11221A;
+    --color-text: #ECEAE2;
+    --color-muted: #98A59C;
+    --color-line: #2E3C34;
+    --color-warning: #F0B35F;
+    --color-warning-light: #3A2F1E;
+    --shadow-card: 0 4px 18px rgba(0, 0, 0, 0.3);
+    color-scheme: dark;
+  }
+}
+
+:root[data-theme="dark"] {
+  --color-bg: #141C17;
+  --color-surface: #1E2924;
+  --color-cream: #26332C;
+  --color-sage-light: #2B3B32;
+  --color-accent: #A9CDB0;
+  --color-on-accent: #11221A;
+  --color-text: #ECEAE2;
+  --color-muted: #98A59C;
+  --color-line: #2E3C34;
+  --color-warning: #F0B35F;
+  --color-warning-light: #3A2F1E;
+  --shadow-card: 0 4px 18px rgba(0, 0, 0, 0.3);
+  color-scheme: dark;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+html {
+  scroll-padding-top: env(safe-area-inset-top, 0px);
+}
+
+body {
+  background: var(--color-bg);
+  color: var(--color-text);
+  font: 500 15px/1.45 var(--font-sans);
+  min-height: 100vh;
+}
+
+/* Mantiene el fondo sólido detrás del notch en iOS PWA */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto;
+  height: env(safe-area-inset-top, 0px);
+  background: var(--color-bg);
+  z-index: 30;
+}
+
+button,
+select,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+h1 {
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+h2 {
+  font-size: 17px;
+  font-weight: 700;
+}
+
+h3 {
+  font-size: 18px;
+  font-weight: 800;
+}
+
+small {
+  font-size: 12.5px;
+  color: var(--color-muted);
+  display: block;
+}
+
+.text-muted {
+  color: var(--color-muted);
+}
+
+.empty-state {
+  text-align: center;
+  color: var(--color-muted);
+  padding: 24px;
+}

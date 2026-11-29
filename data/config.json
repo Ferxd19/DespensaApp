@@ -1,0 +1,14 @@
+{
+  "defaultBudget": 3500,
+  "budgetPresets": [2500, 3500, 5000],
+  "warningThresholdPercent": 80,
+  "dangerThresholdPercent": 100,
+  "currency": "MXN",
+  "locale": "es-MX",
+  "priceRanges": [
+    { "id": "", "label": "Todos", "min": 0, "max": null },
+    { "id": "low", "label": "Menos de $500", "min": 0, "max": 500 },
+    { "id": "mid", "label": "$500 a $1,000", "min": 500, "max": 1000 },
+    { "id": "high", "label": "Más de $1,000", "min": 1000, "max": null }
+  ]
+}

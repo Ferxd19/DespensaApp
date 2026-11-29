@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Mi despensa</title>
+  <meta name="theme-color" content="#2F4A3A">
+  <meta name="description" content="Control de gastos del supermercado offline-first">
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+  <link rel="apple-touch-icon" href="./icons/icon-192.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./css/tokens.css">
+  <link rel="stylesheet" href="./css/layout.css">
+  <link rel="stylesheet" href="./css/components.css">
+</head>
+<body>
+  <div class="app-shell">
+    <nav id="app-nav" class="app-nav" aria-label="Navegación principal"></nav>
+    <main class="app-main">
+      <header class="app-header">
+        <div class="brand-logo header-logo">
+          <span class="brand-mark" id="header-logo-mark"></span>Mi despensa
+        </div>
+        <div class="header-spacer"></div>
+        <div class="status-pill" id="network-status" role="status" aria-live="polite"></div>
+        <button type="button" class="sync-button" id="sync-button" aria-label="Sincronizar compras pendientes"></button>
+      </header>
+      <div id="offline-banner" class="offline-banner" role="alert" aria-live="assertive"></div>
+      <div id="view-container" class="view-container"></div>
+    </main>
+  </div>
+
+  <button type="button" class="btn btn-primary fab" id="fab-new-purchase"></button>
+
+  <div class="modal-overlay" id="modal-overlay" aria-hidden="true">
+    <div class="modal-sheet" id="modal-sheet" role="dialog" aria-modal="true"></div>
+  </div>
+
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script src="./js/vendor/chart.umd.min.js" defer></script>
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
