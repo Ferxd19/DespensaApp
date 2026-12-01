@@ -3,36 +3,21 @@ import { renderIcon } from './icons.js';
 const MAX_IMAGE_DIMENSION = 1280;
 const JPEG_QUALITY = 0.82;
 const JPEG_MIME_TYPE = 'image/jpeg';
+const IMAGE_ACCEPT_TYPE = 'image/*';
+const REAR_CAMERA_CAPTURE = 'environment';
 const IMAGE_EXTENSION_RE = /\.(avif|bmp|gif|heic|heif|jpe?g|png|webp)$/i;
 
-const CAMERA_CONSTRAINTS = {
-  video: { facingMode: { ideal: 'environment' } },
-  audio: false,
-};
+const CAMERA_TRIGGER_ICON_SIZE = 30;
+const ACTION_ICON_SIZE = 16;
 
 const ERROR_MESSAGES = {
-  unsupported: 'Tu navegador o conexión actual no permite usar la cámara. Puedes elegir una imagen del dispositivo.',
-  denied: 'Permiso de cámara denegado. Habilítalo en tu navegador o elige una imagen del dispositivo.',
-  notFound: 'No se encontró ninguna cámara en este dispositivo. Puedes elegir una imagen guardada.',
-  inUse: 'La cámara está ocupada por otra aplicación o no pudo iniciarse.',
-  generic: 'No se pudo abrir la cámara. Intenta de nuevo o elige una imagen del dispositivo.',
   invalidFile: 'El archivo seleccionado no es una imagen válida.',
-  captureFailed: 'No se pudo capturar la imagen de la cámara. Intenta de nuevo.',
+  processingFailed: 'No se pudo procesar la imagen seleccionada. Intenta de nuevo.',
 };
 
-function getCameraErrorMessage(error) {
-  const name = error?.name || '';
-  if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
-    return ERROR_MESSAGES.denied;
-  }
-  if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-    return ERROR_MESSAGES.notFound;
-  }
-  if (name === 'NotReadableError' || name === 'TrackStartError') {
-    return ERROR_MESSAGES.inUse;
-  }
-  return ERROR_MESSAGES.generic;
-}
+const STATUS_MESSAGES = {
+  processing: 'Procesando foto…',
+};
 
 function isValidImageFile(file) {
   if (!(file instanceof File)) return false;
@@ -108,36 +93,43 @@ async function compressImageFile(file) {
   }
 }
 
+function createImageInput({ captureMode = null } = {}) {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = IMAGE_ACCEPT_TYPE;
+  // Evitar display:none / hidden mejora la fiabilidad de .click() en iOS Safari y Android Chrome.
+  input.className = 'camera-file-input';
+  input.tabIndex = -1;
+  input.setAttribute('aria-hidden', 'true');
+
+  if (captureMode) {
+    input.setAttribute('capture', captureMode);
+  }
+
+  return input;
+}
+
 export function createTicketCamera(
   container,
   { initialBlob = null, onChange = () => {}, onError = () => {} } = {}
 ) {
   let currentBlob = initialBlob instanceof Blob ? initialBlob : null;
-  let activeStream = null;
   let activeObjectUrl = null;
   let isDestroyed = false;
-  let cameraRequestToken = 0;
+  let isProcessing = false;
+  let processRequestToken = 0;
 
   const stageEl = document.createElement('div');
-  const fileInputEl = document.createElement('input');
-  fileInputEl.type = 'file';
-  fileInputEl.accept = 'image/*';
-  fileInputEl.hidden = true;
+  const statusEl = document.createElement('small');
+  statusEl.className = 'camera-status';
+  statusEl.setAttribute('role', 'status');
+  statusEl.setAttribute('aria-live', 'polite');
+  statusEl.hidden = true;
 
-  container.replaceChildren(stageEl, fileInputEl);
+  const cameraInputEl = createImageInput({ captureMode: REAR_CAMERA_CAPTURE });
+  const galleryInputEl = createImageInput();
 
-  function stopTracks(stream) {
-    if (!stream) return;
-    for (const track of stream.getTracks()) {
-      track.stop();
-    }
-  }
-
-  function stopStream() {
-    if (!activeStream) return;
-    stopTracks(activeStream);
-    activeStream = null;
-  }
+  container.replaceChildren(stageEl, statusEl, cameraInputEl, galleryInputEl);
 
   function revokeActiveUrl() {
     if (!activeObjectUrl) return;
@@ -145,56 +137,62 @@ export function createTicketCamera(
     activeObjectUrl = null;
   }
 
-  function openFilePicker() {
+  function setProcessingState(processing) {
+    isProcessing = processing;
+    stageEl.toggleAttribute('aria-busy', processing);
+
+    const captureButtons = stageEl.querySelectorAll('[data-camera-picker]');
+    captureButtons.forEach((button) => {
+      button.disabled = processing;
+    });
+
+    statusEl.textContent = processing ? STATUS_MESSAGES.processing : '';
+    statusEl.hidden = !processing;
+  }
+
+  function openFileInput(inputEl) {
+    if (isDestroyed || isProcessing) return;
+    inputEl.click();
+  }
+
+  function openNativeCamera() {
+    openFileInput(cameraInputEl);
+  }
+
+  function openGalleryPicker() {
+    openFileInput(galleryInputEl);
+  }
+
+  function handleRemovePhoto() {
     if (isDestroyed) return;
-    fileInputEl.click();
+    processRequestToken += 1;
+    currentBlob = null;
+    revokeActiveUrl();
+    setProcessingState(false);
+    onChange(null);
+    renderEmptyState();
   }
 
   function renderEmptyState() {
     if (isDestroyed) return;
-    cameraRequestToken += 1;
-    stopStream();
     revokeActiveUrl();
+    setProcessingState(false);
 
     stageEl.innerHTML = `
-      <button type="button" class="camera-trigger" data-action="open-camera">
-        ${renderIcon('camera', 30)}
+      <button type="button" class="camera-trigger" data-action="open-camera" data-camera-picker>
+        ${renderIcon('camera', CAMERA_TRIGGER_ICON_SIZE)}
         <b>Fotografiar ticket</b>
-        <small>Usa la cámara del dispositivo</small>
+        <small>Abre la cámara del teléfono</small>
       </button>
       <div class="camera-fallback-row">
-        <button type="button" class="btn btn-secondary btn-sm" data-action="pick-file">
-          ${renderIcon('upload', 16)} Elegir imagen del dispositivo
+        <button type="button" class="btn btn-secondary btn-sm" data-action="pick-file" data-camera-picker>
+          ${renderIcon('upload', ACTION_ICON_SIZE)} Elegir imagen del dispositivo
         </button>
       </div>
     `;
 
-    stageEl.querySelector('[data-action="open-camera"]').addEventListener('click', startCamera);
-    stageEl.querySelector('[data-action="pick-file"]').addEventListener('click', openFilePicker);
-  }
-
-  function renderErrorState(message) {
-    if (isDestroyed) return;
-    stopStream();
-    revokeActiveUrl();
-
-    stageEl.innerHTML = `
-      <div class="camera-error" role="alert">
-        <p></p>
-        <div class="photo-actions" style="margin-top: 12px;">
-          <button type="button" class="btn btn-secondary btn-sm" data-action="retry-camera">
-            ${renderIcon('camera', 16)} Reintentar cámara
-          </button>
-          <button type="button" class="btn btn-primary btn-sm" data-action="pick-file">
-            ${renderIcon('upload', 16)} Elegir imagen del dispositivo
-          </button>
-        </div>
-      </div>
-    `;
-
-    stageEl.querySelector('.camera-error p').textContent = message;
-    stageEl.querySelector('[data-action="retry-camera"]').addEventListener('click', startCamera);
-    stageEl.querySelector('[data-action="pick-file"]').addEventListener('click', openFilePicker);
+    stageEl.querySelector('[data-action="open-camera"]').addEventListener('click', openNativeCamera);
+    stageEl.querySelector('[data-action="pick-file"]').addEventListener('click', openGalleryPicker);
   }
 
   function renderPreviewState() {
@@ -204,134 +202,37 @@ export function createTicketCamera(
       return;
     }
 
-    cameraRequestToken += 1;
-    stopStream();
     revokeActiveUrl();
+    setProcessingState(false);
     activeObjectUrl = URL.createObjectURL(currentBlob);
 
     stageEl.innerHTML = `
       <div class="photo-preview-box">
         <img class="ticket-photo" alt="Vista previa del ticket">
         <div class="photo-actions">
-          <button type="button" class="btn btn-secondary btn-sm" data-action="retake-photo">
-            ${renderIcon('camera', 16)} Repetir foto
+          <button type="button" class="btn btn-secondary btn-sm" data-action="retake-photo" data-camera-picker>
+            ${renderIcon('camera', ACTION_ICON_SIZE)} Repetir foto
           </button>
-          <button type="button" class="btn btn-secondary btn-sm" data-action="pick-file">
-            ${renderIcon('upload', 16)} Elegir otra imagen
+          <button type="button" class="btn btn-secondary btn-sm" data-action="pick-file" data-camera-picker>
+            ${renderIcon('upload', ACTION_ICON_SIZE)} Elegir otra imagen
           </button>
           <button type="button" class="btn btn-secondary btn-sm" data-action="remove-photo">
-            ${renderIcon('trash', 16)} Quitar foto
+            ${renderIcon('trash', ACTION_ICON_SIZE)} Quitar foto
           </button>
         </div>
       </div>
     `;
 
     stageEl.querySelector('.ticket-photo').src = activeObjectUrl;
-    stageEl.querySelector('[data-action="retake-photo"]').addEventListener('click', startCamera);
-    stageEl.querySelector('[data-action="pick-file"]').addEventListener('click', openFilePicker);
-    stageEl.querySelector('[data-action="remove-photo"]').addEventListener('click', () => {
-      currentBlob = null;
-      revokeActiveUrl();
-      onChange(null);
-      renderEmptyState();
-    });
+    stageEl.querySelector('[data-action="retake-photo"]').addEventListener('click', openNativeCamera);
+    stageEl.querySelector('[data-action="pick-file"]').addEventListener('click', openGalleryPicker);
+    stageEl.querySelector('[data-action="remove-photo"]').addEventListener('click', handleRemovePhoto);
   }
 
-  function renderStreamingState(stream) {
-    if (isDestroyed) {
-      stopTracks(stream);
-      return;
-    }
-
-    stopStream();
-    revokeActiveUrl();
-    activeStream = stream;
-    stageEl.innerHTML = `
-      <div class="camera-viewfinder">
-        <video class="camera-video" autoplay playsinline muted></video>
-        <div class="camera-corner camera-corner-tl"></div>
-        <div class="camera-corner camera-corner-tr"></div>
-        <div class="camera-corner camera-corner-bl"></div>
-        <div class="camera-corner camera-corner-br"></div>
-        <small class="camera-hint">Encuadra el ticket completo</small>
-        <div class="camera-controls">
-          <button type="button" class="btn btn-secondary btn-sm" data-action="cancel-camera">
-            ${renderIcon('close', 16)} Cancelar
-          </button>
-          <button type="button" class="shutter-btn" data-action="capture-photo" aria-label="Capturar foto"></button>
-        </div>
-      </div>
-    `;
-
-    const videoEl = stageEl.querySelector('.camera-video');
-    videoEl.srcObject = stream;
-    videoEl.play().catch((error) => {
-      console.warn('No se pudo iniciar la reproducción automática del video:', error);
-    });
-
-    stageEl.querySelector('[data-action="cancel-camera"]').addEventListener('click', () => {
-      stopStream();
-      if (currentBlob instanceof Blob) {
-        renderPreviewState();
-        return;
-      }
-      renderEmptyState();
-    });
-
-    stageEl.querySelector('[data-action="capture-photo"]').addEventListener('click', async () => {
-      if (isDestroyed || !videoEl.videoWidth || !videoEl.videoHeight) return;
-      try {
-        const capturedBlob = await drawSourceToJpegBlob(
-          videoEl,
-          videoEl.videoWidth,
-          videoEl.videoHeight
-        );
-        stopStream();
-        if (isDestroyed) return;
-        currentBlob = capturedBlob;
-        onChange(currentBlob);
-        renderPreviewState();
-      } catch (error) {
-        console.error('Error al capturar la foto del ticket:', error);
-        stopStream();
-        const message = ERROR_MESSAGES.captureFailed;
-        onError(message);
-        renderErrorState(message);
-      }
-    });
-  }
-
-  async function startCamera() {
-    if (isDestroyed) return;
-    const requestToken = ++cameraRequestToken;
-    stopStream();
-
-    if (!navigator.mediaDevices?.getUserMedia) {
-      const message = ERROR_MESSAGES.unsupported;
-      onError(message);
-      renderErrorState(message);
-      return;
-    }
-
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia(CAMERA_CONSTRAINTS);
-      if (isDestroyed || requestToken !== cameraRequestToken) {
-        stopTracks(stream);
-        return;
-      }
-      renderStreamingState(stream);
-    } catch (error) {
-      stopStream();
-      if (isDestroyed || requestToken !== cameraRequestToken) return;
-      const message = getCameraErrorMessage(error);
-      onError(message);
-      renderErrorState(message);
-    }
-  }
-
-  fileInputEl.addEventListener('change', async () => {
-    const file = fileInputEl.files?.[0];
-    fileInputEl.value = '';
+  async function handleFileSelection(inputEl) {
+    const file = inputEl.files?.[0];
+    // Limpiar el valor permite volver a capturar o elegir el mismo archivo sin perder el evento change.
+    inputEl.value = '';
     if (!file || isDestroyed) return;
 
     if (!isValidImageFile(file)) {
@@ -339,13 +240,30 @@ export function createTicketCamera(
       return;
     }
 
-    const processedBlob = await compressImageFile(file);
-    if (isDestroyed) return;
+    const requestToken = ++processRequestToken;
+    setProcessingState(true);
+
+    let processedBlob;
+    try {
+      processedBlob = await compressImageFile(file);
+    } catch (error) {
+      console.error('Error al procesar la imagen del ticket:', error);
+      if (isDestroyed || requestToken !== processRequestToken) return;
+      setProcessingState(false);
+      onError(ERROR_MESSAGES.processingFailed);
+      return;
+    }
+
+    if (isDestroyed || requestToken !== processRequestToken) return;
 
     currentBlob = processedBlob;
+    setProcessingState(false);
     onChange(currentBlob);
     renderPreviewState();
-  });
+  }
+
+  cameraInputEl.addEventListener('change', () => handleFileSelection(cameraInputEl));
+  galleryInputEl.addEventListener('change', () => handleFileSelection(galleryInputEl));
 
   if (currentBlob) {
     renderPreviewState();
@@ -357,10 +275,13 @@ export function createTicketCamera(
     getBlob() {
       return currentBlob;
     },
+    isProcessing() {
+      return isProcessing;
+    },
     destroy() {
       isDestroyed = true;
-      cameraRequestToken += 1;
-      stopStream();
+      isProcessing = false;
+      processRequestToken += 1;
       revokeActiveUrl();
       container.replaceChildren();
     },

@@ -199,6 +199,8 @@ function openPurchaseForm(purchase = null) {
   modalManager.openPurchaseModal({
     purchase,
     stores: state.stores,
+    currency: state.config?.currency,
+    locale: state.config?.locale,
     onSave: async ({ purchaseData, newStoreName }) => {
       if (newStoreName) {
         const duplicateStore = state.stores.find(

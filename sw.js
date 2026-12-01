@@ -1,4 +1,4 @@
-const SHELL_CACHE = 'despensa-shell-v1';
+const SHELL_CACHE = 'despensa-shell-v3';
 const DATA_CACHE = 'despensa-data-v1';
 const ACTIVE_CACHES = [SHELL_CACHE, DATA_CACHE];
 
@@ -22,6 +22,7 @@ const APP_SHELL_ASSETS = [
   './js/format.js',
   './js/icons.js',
   './js/camera.js',
+  './js/purchase-extras.js',
   './js/charts.js',
   './js/views.js',
   './js/modals.js',

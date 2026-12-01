@@ -22,18 +22,34 @@ function renderSyncTag(estadoSync) {
   return `<span class="sync-tag ${statusClass}">${label}</span>`;
 }
 
+function buildPurchaseRowSubtitle(purchase) {
+  const parts = [formatShortDate(purchase.fecha)];
+
+  const productCount = Array.isArray(purchase.productos) ? purchase.productos.length : 0;
+  if (productCount > 0) {
+    parts.push(productCount === 1 ? '1 producto' : `${productCount} productos`);
+  }
+
+  const hasNote = typeof purchase.nota === 'string' && purchase.nota.trim().length > 0;
+  if (hasNote) {
+    parts.push('Nota');
+  }
+
+  return parts.join(' · ');
+}
+
 function renderPurchaseRow(purchase, stores, currency, locale) {
   const storeName = resolveStoreName(purchase, stores);
   const initial = (storeName.trim().charAt(0) || '?').toUpperCase();
   const formattedTotal = formatCurrency(purchase.total, currency, locale);
-  const formattedDate = formatShortDate(purchase.fecha);
+  const subtitle = buildPurchaseRowSubtitle(purchase);
 
   return `
     <div class="purchase-row" role="button" tabindex="0" data-action="open-purchase" data-id="${escapeHtml(purchase.id)}">
       <div class="avatar-box" aria-hidden="true">${escapeHtml(initial)}</div>
       <div class="flex-grow">
         <strong>${escapeHtml(storeName)}</strong>
-        <small>${escapeHtml(formattedDate)}</small>
+        <small>${escapeHtml(subtitle)}</small>
       </div>
       <div class="row-meta">
         <strong>${escapeHtml(formattedTotal)}</strong>

@@ -12,18 +12,113 @@ import {
   resolveStoreName,
 } from './format.js';
 import { renderIcon } from './icons.js';
+import { createPurchaseExtras } from './purchase-extras.js';
 
 const NEW_STORE_OPTION_VALUE = '__new__';
 const CENTS_SCALE = 100;
 
+function buildMismatchCopy(itemsTotalCents, ticketTotalCents, currency, locale) {
+  const formattedItemsTotal = formatCurrency(itemsTotalCents / CENTS_SCALE, currency, locale);
+  const formattedTicketTotal = formatCurrency(ticketTotalCents / CENTS_SCALE, currency, locale);
+  const formattedDiff = formatCurrency(
+    Math.abs(ticketTotalCents - itemsTotalCents) / CENTS_SCALE,
+    currency,
+    locale,
+  );
+
+  if (itemsTotalCents < ticketTotalCents) {
+    return {
+      title: 'Total de productos incompleto',
+      body: `La suma de los productos (${formattedItemsTotal}) aún no alcanza el total del ticket (${formattedTicketTotal}). Faltan ${formattedDiff}. ¿Deseas continuar?`,
+    };
+  }
+
+  return {
+    title: 'Total de productos excede el ticket',
+    body: `La suma de los productos (${formattedItemsTotal}) supera el total del ticket (${formattedTicketTotal}) por ${formattedDiff}. ¿Deseas continuar?`,
+  };
+}
+
+function buildDetailProductsHtml(purchase, currency, locale) {
+  if (!Array.isArray(purchase.productos) || purchase.productos.length === 0) {
+    return '';
+  }
+
+  let itemsTotalCents = 0;
+  const itemsHtml = purchase.productos
+    .map((item) => {
+      const itemCents = Math.round((Number(item?.precio) || 0) * CENTS_SCALE);
+      itemsTotalCents += itemCents;
+      const formattedPrice = formatCurrency(itemCents / CENTS_SCALE, currency, locale);
+      return `
+        <li class="detail-product-item">
+          <span class="detail-product-name">${escapeHtml(item?.nombre || '')}</span>
+          <strong class="detail-product-price">${escapeHtml(formattedPrice)}</strong>
+        </li>
+      `;
+    })
+    .join('');
+
+  const ticketTotalCents = Math.round((Number(purchase.total) || 0) * CENTS_SCALE);
+  const diffCents = itemsTotalCents - ticketTotalCents;
+  const formattedItemsTotal = formatCurrency(itemsTotalCents / CENTS_SCALE, currency, locale);
+
+  let diffHtml = '';
+  if (diffCents < 0) {
+    const formattedDiff = formatCurrency(Math.abs(diffCents) / CENTS_SCALE, currency, locale);
+    diffHtml = `<small class="detail-products-diff is-warning">Faltan ${escapeHtml(formattedDiff)} respecto al total del ticket</small>`;
+  } else if (diffCents > 0) {
+    const formattedDiff = formatCurrency(diffCents / CENTS_SCALE, currency, locale);
+    diffHtml = `<small class="detail-products-diff is-danger">Excede el total del ticket por ${escapeHtml(formattedDiff)}</small>`;
+  }
+
+  return `
+    <section class="detail-section" aria-label="Productos de la compra">
+      <div class="detail-section-header">Productos (${purchase.productos.length})</div>
+      <ul class="detail-products-list">${itemsHtml}</ul>
+      <div class="detail-products-subtotal">
+        <span>Suma de productos</span>
+        <strong>${escapeHtml(formattedItemsTotal)}</strong>
+      </div>
+      ${diffHtml}
+    </section>
+  `;
+}
+
+function buildDetailNoteHtml(purchase) {
+  const trimmedNote = typeof purchase.nota === 'string' ? purchase.nota.trim() : '';
+  if (!trimmedNote) {
+    return '';
+  }
+
+  return `
+    <section class="detail-section" aria-label="Nota de la compra">
+      <div class="detail-section-header">Nota</div>
+      <p class="detail-note-text">${escapeHtml(trimmedNote)}</p>
+    </section>
+  `;
+}
+
 export function createModalManager({ overlayEl, sheetEl, onToast }) {
   let activeCamera = null;
+  let activeExtras = null;
+  let activeNestedConfirm = null;
   let detailPhotoUrl = null;
 
+  function dismissNestedConfirm() {
+    if (!activeNestedConfirm) return;
+    activeNestedConfirm.settle(false);
+  }
+
   function cleanupResources() {
+    dismissNestedConfirm();
     if (activeCamera) {
       activeCamera.destroy();
       activeCamera = null;
+    }
+    if (activeExtras) {
+      activeExtras.destroy();
+      activeExtras = null;
     }
     if (detailPhotoUrl) {
       URL.revokeObjectURL(detailPhotoUrl);
@@ -32,10 +127,80 @@ export function createModalManager({ overlayEl, sheetEl, onToast }) {
   }
 
   function close() {
+    if (activeNestedConfirm) {
+      dismissNestedConfirm();
+      return;
+    }
     cleanupResources();
     overlayEl.classList.remove('is-open');
     overlayEl.setAttribute('aria-hidden', 'true');
     sheetEl.innerHTML = '';
+  }
+
+  function openMismatchConfirmDialog({ itemsTotalCents, ticketTotalCents, currency, locale }) {
+    dismissNestedConfirm();
+    const { title, body } = buildMismatchCopy(itemsTotalCents, ticketTotalCents, currency, locale);
+    const previousFocusEl = document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null;
+
+    return new Promise((resolve) => {
+      let settled = false;
+      const nestedOverlay = document.createElement('div');
+      nestedOverlay.className = 'nested-modal-overlay';
+      nestedOverlay.setAttribute('role', 'presentation');
+      nestedOverlay.innerHTML = `
+        <div
+          class="nested-modal-dialog"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="mismatch-dialog-title"
+          aria-describedby="mismatch-dialog-body"
+        >
+          <div class="confirm-box">
+            <div class="confirm-icon is-warning" aria-hidden="true">
+              ${renderIcon('warn', 26)}
+            </div>
+            <h3 id="mismatch-dialog-title">${escapeHtml(title)}</h3>
+            <p id="mismatch-dialog-body">${escapeHtml(body)}</p>
+          </div>
+          <div class="actions-split">
+            <button type="button" class="btn btn-secondary" data-nested-cancel>No</button>
+            <button type="button" class="btn btn-primary" data-nested-accept>Sí</button>
+          </div>
+        </div>
+      `;
+
+      function settle(confirmed) {
+        if (settled) return;
+        settled = true;
+        if (activeNestedConfirm?.overlay === nestedOverlay) {
+          activeNestedConfirm = null;
+        }
+        nestedOverlay.remove();
+        overlayEl.inert = false;
+        if (!confirmed && previousFocusEl && document.contains(previousFocusEl)) {
+          previousFocusEl.focus();
+        }
+        resolve(Boolean(confirmed));
+      }
+
+      const cancelBtn = nestedOverlay.querySelector('[data-nested-cancel]');
+      const acceptBtn = nestedOverlay.querySelector('[data-nested-accept]');
+
+      nestedOverlay.addEventListener('click', (event) => {
+        if (event.target === nestedOverlay) {
+          settle(false);
+        }
+      });
+      cancelBtn.addEventListener('click', () => settle(false));
+      acceptBtn.addEventListener('click', () => settle(true));
+
+      activeNestedConfirm = { overlay: nestedOverlay, settle };
+      overlayEl.inert = true;
+      document.body.appendChild(nestedOverlay);
+      cancelBtn.focus();
+    });
   }
 
   function openSheet(title, bodyHtml) {
@@ -81,7 +246,7 @@ export function createModalManager({ overlayEl, sheetEl, onToast }) {
     return `${placeholder}${deletedFallback}${savedOptions}<option value="${NEW_STORE_OPTION_VALUE}">＋ Agregar nueva…</option>`;
   }
 
-  function openPurchaseModal({ purchase = null, stores = [], onSave }) {
+  function openPurchaseModal({ purchase = null, stores = [], currency, locale, onSave }) {
     const isEditing = Boolean(purchase);
     const title = isEditing ? 'Editar compra' : 'Nueva compra';
     const defaultTotal = purchase?.total != null ? String(purchase.total) : '';
@@ -129,6 +294,8 @@ export function createModalManager({ overlayEl, sheetEl, onToast }) {
           >
         </div>
 
+        <div id="purchase-extras-slot"></div>
+
         <button type="submit" class="btn btn-primary btn-full" id="purchase-submit-btn">
           ${isEditing ? 'Guardar cambios' : 'Guardar compra'}
         </button>
@@ -147,7 +314,29 @@ export function createModalManager({ overlayEl, sheetEl, onToast }) {
     const storeSelect = sheetEl.querySelector('#purchase-store');
     const newStoreWrapper = sheetEl.querySelector('#new-store-wrapper');
     const newStoreInput = sheetEl.querySelector('#new-store-name');
+    const extrasSlot = sheetEl.querySelector('#purchase-extras-slot');
     const submitBtn = sheetEl.querySelector('#purchase-submit-btn');
+
+    function getTicketTotalCents() {
+      const parsed = Number.parseFloat(totalInput.value);
+      if (!Number.isFinite(parsed) || parsed <= 0) {
+        return 0;
+      }
+      const cents = Math.round(parsed * CENTS_SCALE);
+      return Number.isSafeInteger(cents) && cents > 0 ? cents : 0;
+    }
+
+    activeExtras = createPurchaseExtras(extrasSlot, {
+      initialProducts: Array.isArray(purchase?.productos) ? purchase.productos : [],
+      initialNote: typeof purchase?.nota === 'string' ? purchase.nota : '',
+      currency,
+      locale,
+      getTicketTotalCents,
+    });
+
+    totalInput.addEventListener('input', () => {
+      activeExtras?.syncTicketTotal();
+    });
 
     storeSelect.addEventListener('change', () => {
       const wantsNewStore = storeSelect.value === NEW_STORE_OPTION_VALUE;
@@ -159,9 +348,15 @@ export function createModalManager({ overlayEl, sheetEl, onToast }) {
 
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
+      if (activeNestedConfirm || submitBtn.disabled) return;
 
-      const parsedTotal = Number.parseFloat(totalInput.value);
-      if (!Number.isFinite(parsedTotal) || parsedTotal <= 0) {
+      if (activeCamera?.isProcessing()) {
+        onToast('Espera un momento mientras se procesa la foto', 'warning');
+        return;
+      }
+
+      const ticketTotalCents = getTicketTotalCents();
+      if (ticketTotalCents <= 0) {
         onToast('Ingresa un total mayor a 0', 'warning');
         totalInput.focus();
         return;
@@ -189,16 +384,40 @@ export function createModalManager({ overlayEl, sheetEl, onToast }) {
         return;
       }
 
+      const extrasResult = activeExtras
+        ? activeExtras.validateAndCollect()
+        : { ok: true, products: [], note: '', itemsTotalCents: 0 };
+
+      if (!extrasResult.ok) {
+        onToast(extrasResult.error, 'warning');
+        extrasResult.focusEl?.focus();
+        return;
+      }
+
+      if (extrasResult.products.length > 0 && extrasResult.itemsTotalCents !== ticketTotalCents) {
+        const shouldContinue = await openMismatchConfirmDialog({
+          itemsTotalCents: extrasResult.itemsTotalCents,
+          ticketTotalCents,
+          currency,
+          locale,
+        });
+        if (!shouldContinue) {
+          return;
+        }
+      }
+
       const selectedStore = stores.find((store) => store.id === selectedStoreId);
       const purchaseData = {
         ...(purchase || {}),
         foto: activeCamera ? activeCamera.getBlob() : (purchase?.foto ?? null),
-        total: Math.round(parsedTotal * CENTS_SCALE) / CENTS_SCALE,
+        total: ticketTotalCents / CENTS_SCALE,
         fecha,
         tiendaId: isCreatingStore ? '' : selectedStoreId,
         tiendaNombre: isCreatingStore
           ? newStoreName
           : (selectedStore?.nombre || purchase?.tiendaNombre || ''),
+        productos: extrasResult.products,
+        nota: extrasResult.note,
         estadoSync: SYNC_STATUS.PENDING,
         fechaSync: null,
         actualizadaEn: new Date().toISOString(),
@@ -246,6 +465,9 @@ export function createModalManager({ overlayEl, sheetEl, onToast }) {
       ? '<small class="text-muted" style="margin-top:10px">La tienda fue eliminada; se conserva su nombre.</small>'
       : '';
 
+    const productsHtml = buildDetailProductsHtml(purchase, currency, locale);
+    const noteHtml = buildDetailNoteHtml(purchase);
+
     openSheet('Detalle de compra', `
       ${photoHtml}
       <div class="kv-row">
@@ -268,6 +490,8 @@ export function createModalManager({ overlayEl, sheetEl, onToast }) {
       </div>
       ${syncDateRow}
       ${deletedStoreNote}
+      ${productsHtml}
+      ${noteHtml}
       <div class="actions-split">
         <button type="button" class="btn btn-secondary" data-detail-action="edit">
           ${renderIcon('edit', 16)}
