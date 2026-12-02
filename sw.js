@@ -1,4 +1,4 @@
-const SHELL_CACHE = 'despensa-shell-v3';
+const SHELL_CACHE = 'despensa-shell-v4';
 const DATA_CACHE = 'despensa-data-v1';
 const ACTIVE_CACHES = [SHELL_CACHE, DATA_CACHE];
 

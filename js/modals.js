@@ -6,6 +6,7 @@ import {
   formatCurrencyCompact,
   formatLongDate,
   formatMonthHeading,
+  formatPriceRangeLabel,
   formatSyncDateTime,
   getCurrentMonthKey,
   getTodayIso,
@@ -16,6 +17,92 @@ import { createPurchaseExtras } from './purchase-extras.js';
 
 const NEW_STORE_OPTION_VALUE = '__new__';
 const CENTS_SCALE = 100;
+const MAX_PRICE_RANGE_LABEL_LENGTH = 40;
+const DEFAULT_RANGE_NAME_PLACEHOLDER = 'Ej. Compras rápidas';
+const EMPTY_RANGE_PREVIEW_HINT = 'Deja mínimo o máximo vacío para crear un rango abierto.';
+
+const DELETE_MODAL_COPY = Object.freeze({
+  purchase: {
+    title: 'Eliminar compra',
+    description: 'Esta compra y su foto se eliminarán permanentemente de este dispositivo.',
+  },
+  store: {
+    title: 'Eliminar tienda',
+    description: 'La tienda se quitará de tu catálogo, pero tus compras anteriores conservarán su nombre.',
+  },
+  priceRange: {
+    title: 'Eliminar filtro',
+    description: 'Este filtro de precio personalizado se eliminará. Tus compras no se verán afectadas.',
+  },
+});
+
+function parseRangeBoundInput(inputEl, fieldLabel) {
+  if (inputEl.validity?.badInput) {
+    return { ok: false, error: `Ingresa un ${fieldLabel} válido.`, focusEl: inputEl };
+  }
+
+  const rawText = inputEl.value.trim();
+  if (!rawText) {
+    return { ok: true, value: null };
+  }
+
+  const parsed = Number(rawText);
+  if (!Number.isFinite(parsed)) {
+    return { ok: false, error: `Ingresa un ${fieldLabel} válido.`, focusEl: inputEl };
+  }
+
+  if (parsed < 0) {
+    return { ok: false, error: `El ${fieldLabel} no puede ser negativo.`, focusEl: inputEl };
+  }
+
+  const scaled = Math.round(parsed * CENTS_SCALE);
+  if (!Number.isSafeInteger(scaled)) {
+    return { ok: false, error: `Ingresa un ${fieldLabel} válido.`, focusEl: inputEl };
+  }
+
+  return { ok: true, value: scaled / CENTS_SCALE };
+}
+
+function validatePriceRangeInputs(minInput, maxInput) {
+  const minResult = parseRangeBoundInput(minInput, 'monto mínimo');
+  if (!minResult.ok) {
+    return minResult;
+  }
+
+  const maxResult = parseRangeBoundInput(maxInput, 'monto máximo');
+  if (!maxResult.ok) {
+    return maxResult;
+  }
+
+  const min = minResult.value;
+  const max = maxResult.value;
+
+  if (min === null && max === null) {
+    return {
+      ok: false,
+      error: 'Ingresa al menos un monto mínimo o máximo.',
+      focusEl: minInput,
+    };
+  }
+
+  if (max !== null && max <= 0) {
+    return {
+      ok: false,
+      error: 'El monto máximo debe ser mayor a 0.',
+      focusEl: maxInput,
+    };
+  }
+
+  if (min !== null && max !== null && min > max) {
+    return {
+      ok: false,
+      error: 'El monto mínimo no puede ser mayor al máximo.',
+      focusEl: maxInput,
+    };
+  }
+
+  return { ok: true, min, max };
+}
 
 function buildMismatchCopy(itemsTotalCents, ticketTotalCents, currency, locale) {
   const formattedItemsTotal = formatCurrency(itemsTotalCents / CENTS_SCALE, currency, locale);
@@ -651,20 +738,175 @@ export function createModalManager({ overlayEl, sheetEl, onToast }) {
     });
   }
 
-  function openConfirmDeleteModal({ kind, onConfirm }) {
-    const isStore = kind === 'store';
-    const title = isStore ? 'Eliminar tienda' : 'Eliminar compra';
-    const description = isStore
-      ? 'La tienda se quitará de tu catálogo, pero tus compras anteriores conservarán su nombre.'
-      : 'Esta compra y su foto se eliminarán permanentemente de este dispositivo.';
+  function openPriceRangeModal({ range = null, currency, locale, onSave, onDelete = null }) {
+    const isEditing = Boolean(range);
+    const title = isEditing ? 'Editar filtro de precio' : 'Nuevo filtro de precio';
+    const defaultMin = range?.min != null ? String(range.min) : '';
+    const defaultMax = range?.max != null ? String(range.max) : '';
+    const defaultLabel = typeof range?.label === 'string' ? range.label : '';
+
+    const actionsHtml = isEditing && typeof onDelete === 'function'
+      ? `
+        <div class="actions-split">
+          <button type="button" class="btn btn-danger" id="price-range-delete-btn">
+            ${renderIcon('trash', 16)}
+            <span>Eliminar</span>
+          </button>
+          <button type="submit" class="btn btn-primary" id="price-range-submit-btn">
+            Guardar cambios
+          </button>
+        </div>
+      `
+      : `
+        <button type="submit" class="btn btn-primary btn-full" id="price-range-submit-btn">
+          ${isEditing ? 'Guardar cambios' : 'Guardar filtro'}
+        </button>
+      `;
 
     openSheet(title, `
+      <form id="price-range-form" novalidate>
+        <div class="form-grid-two">
+          <div>
+            <label class="form-label" for="price-range-min">Monto mínimo (opcional)</label>
+            <input
+              class="form-field"
+              id="price-range-min"
+              type="number"
+              inputmode="decimal"
+              min="0"
+              step="0.01"
+              placeholder="Ej. 200"
+              value="${escapeHtml(defaultMin)}"
+            >
+          </div>
+          <div>
+            <label class="form-label" for="price-range-max">Monto máximo (opcional)</label>
+            <input
+              class="form-field"
+              id="price-range-max"
+              type="number"
+              inputmode="decimal"
+              min="0"
+              step="0.01"
+              placeholder="Ej. 500"
+              value="${escapeHtml(defaultMax)}"
+            >
+          </div>
+        </div>
+
+        <label class="form-label" for="price-range-label">Nombre (opcional)</label>
+        <input
+          class="form-field"
+          id="price-range-label"
+          type="text"
+          maxlength="${MAX_PRICE_RANGE_LABEL_LENGTH}"
+          placeholder="${escapeHtml(DEFAULT_RANGE_NAME_PLACEHOLDER)}"
+          value="${escapeHtml(defaultLabel)}"
+        >
+
+        <small class="form-hint" id="price-range-preview"></small>
+        <p class="form-error" id="price-range-error" role="alert" hidden></p>
+
+        ${actionsHtml}
+      </form>
+    `);
+
+    const form = sheetEl.querySelector('#price-range-form');
+    const minInput = sheetEl.querySelector('#price-range-min');
+    const maxInput = sheetEl.querySelector('#price-range-max');
+    const labelInput = sheetEl.querySelector('#price-range-label');
+    const previewEl = sheetEl.querySelector('#price-range-preview');
+    const errorEl = sheetEl.querySelector('#price-range-error');
+    const submitBtn = sheetEl.querySelector('#price-range-submit-btn');
+    const deleteBtn = sheetEl.querySelector('#price-range-delete-btn');
+
+    function clearError() {
+      errorEl.hidden = true;
+      errorEl.textContent = '';
+    }
+
+    function showError(message) {
+      errorEl.textContent = message;
+      errorEl.hidden = false;
+    }
+
+    function updatePreview() {
+      const validation = validatePriceRangeInputs(minInput, maxInput);
+      const autoLabel = validation.ok
+        ? formatPriceRangeLabel({ min: validation.min, max: validation.max }, currency, locale)
+        : '';
+
+      labelInput.placeholder = autoLabel || DEFAULT_RANGE_NAME_PLACEHOLDER;
+
+      if (!autoLabel) {
+        previewEl.textContent = EMPTY_RANGE_PREVIEW_HINT;
+        return;
+      }
+
+      const effectiveLabel = labelInput.value.trim() || autoLabel;
+      previewEl.textContent = `Vista previa del chip: «${effectiveLabel}»`;
+    }
+
+    function handleFieldInput() {
+      clearError();
+      updatePreview();
+    }
+
+    minInput.addEventListener('input', handleFieldInput);
+    maxInput.addEventListener('input', handleFieldInput);
+    labelInput.addEventListener('input', handleFieldInput);
+
+    if (deleteBtn) {
+      deleteBtn.addEventListener('click', () => {
+        if (submitBtn.disabled) return;
+        onDelete(range);
+      });
+    }
+
+    updatePreview();
+    minInput.focus();
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (submitBtn.disabled) return;
+
+      const validation = validatePriceRangeInputs(minInput, maxInput);
+      if (!validation.ok) {
+        showError(validation.error);
+        validation.focusEl?.focus();
+        return;
+      }
+
+      const label = labelInput.value.trim().slice(0, MAX_PRICE_RANGE_LABEL_LENGTH);
+      submitBtn.disabled = true;
+      try {
+        const result = await onSave({
+          min: validation.min,
+          max: validation.max,
+          label,
+        });
+        if (result !== false) {
+          close();
+        }
+      } catch (error) {
+        console.error('Error al guardar el filtro de precio:', error);
+        onToast('No se pudo guardar el filtro', 'warning');
+      } finally {
+        submitBtn.disabled = false;
+      }
+    });
+  }
+
+  function openConfirmDeleteModal({ kind, onConfirm }) {
+    const copy = DELETE_MODAL_COPY[kind] || DELETE_MODAL_COPY.purchase;
+
+    openSheet(copy.title, `
       <div class="confirm-box">
         <div class="confirm-icon" aria-hidden="true">
           ${renderIcon('trash', 28)}
         </div>
         <h3>¿Confirmar eliminación?</h3>
-        <p>${escapeHtml(description)}</p>
+        <p>${escapeHtml(copy.description)}</p>
       </div>
       <div class="actions-split">
         <button type="button" class="btn btn-secondary" data-confirm-cancel>Cancelar</button>
@@ -695,6 +937,7 @@ export function createModalManager({ overlayEl, sheetEl, onToast }) {
     openPurchaseDetailModal,
     openStoreModal,
     openBudgetModal,
+    openPriceRangeModal,
     openConfirmDeleteModal,
   };
 }

@@ -5,9 +5,11 @@ import {
   formatCurrency,
   formatCurrencyCompact,
   formatMonthHeading,
+  formatPriceRangeLabel,
   formatShortDate,
   getCurrentMonthKey,
   groupPurchasesByStore,
+  resolvePriceRangeLabel,
   resolveStoreName,
 } from './format.js';
 import { renderIcon } from './icons.js';
@@ -110,8 +112,52 @@ function matchesPriceRange(purchase, range) {
   if (!range) return true;
   const total = Number(purchase.total) || 0;
   if (range.min != null && total < range.min) return false;
-  if (range.max != null && total >= range.max) return false;
+  if (range.max != null) {
+    // Los rangos integrados usan intervalo [min, max); los personalizados incluyen el máximo.
+    const exceedsMax = range.inclusiveMax ? total > range.max : total >= range.max;
+    if (exceedsMax) return false;
+  }
   return true;
+}
+
+function renderCustomRangeBar(activeRange, currency, locale) {
+  if (!activeRange?.isCustom) {
+    return '';
+  }
+
+  const displayLabel = resolvePriceRangeLabel(activeRange, currency, locale);
+  const boundsSummary = formatPriceRangeLabel(activeRange, currency, locale);
+  const hasCustomName = typeof activeRange.label === 'string' && activeRange.label.trim().length > 0;
+  const subtitle = hasCustomName ? boundsSummary : 'Filtro personalizado';
+
+  return `
+    <div class="custom-range-bar" role="region" aria-label="Acciones del filtro personalizado">
+      <div class="custom-range-info">
+        <strong>${escapeHtml(displayLabel)}</strong>
+        <small>${escapeHtml(subtitle)}</small>
+      </div>
+      <div class="custom-range-actions">
+        <button
+          type="button"
+          class="btn btn-secondary btn-sm"
+          data-action="edit-price-range"
+          data-range-id="${escapeHtml(activeRange.id)}"
+        >
+          ${renderIcon('edit', 14)}
+          <span>Editar</span>
+        </button>
+        <button
+          type="button"
+          class="btn btn-danger btn-sm"
+          data-action="delete-price-range"
+          data-range-id="${escapeHtml(activeRange.id)}"
+        >
+          ${renderIcon('trash', 14)}
+          <span>Eliminar</span>
+        </button>
+      </div>
+    </div>
+  `;
 }
 
 export function renderHomeView(state) {
@@ -173,12 +219,13 @@ export function renderHomeView(state) {
 }
 
 export function renderHistoryView(state) {
-  const { config, stores, purchases, filters } = state;
+  const { config, stores, purchases, filters, customPriceRanges = [] } = state;
   const { currency, locale, priceRanges } = config;
+  const allRanges = [...priceRanges, ...customPriceRanges];
   const selectedStoreId = filters?.storeId || '';
   const selectedRangeId = filters?.rangeId || '';
 
-  const activeRange = priceRanges.find((range) => range.id === selectedRangeId) || priceRanges[0] || null;
+  const activeRange = allRanges.find((range) => range.id === selectedRangeId) || allRanges[0] || null;
   const filteredPurchases = purchases.filter((purchase) => {
     if (selectedStoreId && purchase.tiendaId !== selectedStoreId) return false;
     return matchesPriceRange(purchase, activeRange);
@@ -192,16 +239,37 @@ export function renderHistoryView(state) {
     `)
     .join('');
 
-  const rangeChipsHtml = priceRanges
+  const rangeChipsHtml = allRanges
     .map((range) => {
       const isActive = range.id === (activeRange ? activeRange.id : '');
+      const chipLabel = resolvePriceRangeLabel(range, currency, locale);
       return `
-        <button type="button" class="chip ${isActive ? 'is-active' : ''}" data-action="filter-range" data-range-id="${escapeHtml(range.id)}">
-          ${escapeHtml(range.label)}
+        <button
+          type="button"
+          class="chip ${isActive ? 'is-active' : ''}"
+          data-action="filter-range"
+          data-range-id="${escapeHtml(range.id)}"
+          aria-pressed="${isActive ? 'true' : 'false'}"
+        >
+          ${escapeHtml(chipLabel)}
         </button>
       `;
     })
     .join('');
+
+  const addRangeChipHtml = `
+    <button
+      type="button"
+      class="chip chip-add"
+      data-action="new-price-range"
+      aria-label="Crear filtro de precio personalizado"
+    >
+      ${renderIcon('plus', 14)}
+      <span>Nuevo</span>
+    </button>
+  `;
+
+  const customRangeBarHtml = renderCustomRangeBar(activeRange, currency, locale);
 
   const selectedStore = selectedStoreId ? stores.find((store) => store.id === selectedStoreId) : null;
   let storeSummaryHtml = '';
@@ -239,7 +307,9 @@ export function renderHistoryView(state) {
       </select>
       <div class="chips-row" role="group" aria-label="Filtrar por monto">
         ${rangeChipsHtml}
+        ${addRangeChipHtml}
       </div>
+      ${customRangeBarHtml}
     </section>
     ${storeSummaryHtml}
     <section class="card">

@@ -91,6 +91,76 @@ export function formatCurrencyCompact(amount, currency = DEFAULT_CURRENCY, local
   }).format(toSafeNumber(amount));
 }
 
+function formatRangeAmount(amount, currency = DEFAULT_CURRENCY, locale = DEFAULT_LOCALE) {
+  const safeAmount = toSafeNumber(amount);
+  // Evita decimales innecesarios en montos enteros, pero conserva centavos si existen.
+  if (Number.isInteger(safeAmount)) {
+    return formatCurrencyCompact(safeAmount, currency, locale);
+  }
+  return formatCurrency(safeAmount, currency, locale);
+}
+
+function parseDisplayBound(value) {
+  if (value === null || value === undefined) {
+    return null;
+  }
+
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) {
+      return null;
+    }
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : null;
+  }
+
+  return null;
+}
+
+export function formatPriceRangeLabel(range, currency = DEFAULT_CURRENCY, locale = DEFAULT_LOCALE) {
+  if (!range) {
+    return '';
+  }
+
+  const minValue = parseDisplayBound(range.min);
+  const maxValue = parseDisplayBound(range.max);
+
+  if (minValue === null && maxValue === null) {
+    return '';
+  }
+
+  if (minValue === null) {
+    return `Hasta ${formatRangeAmount(maxValue, currency, locale)}`;
+  }
+
+  if (maxValue === null) {
+    return `Desde ${formatRangeAmount(minValue, currency, locale)}`;
+  }
+
+  if (minValue === maxValue) {
+    return `${formatRangeAmount(minValue, currency, locale)} exactos`;
+  }
+
+  return `${formatRangeAmount(minValue, currency, locale)} a ${formatRangeAmount(maxValue, currency, locale)}`;
+}
+
+export function resolvePriceRangeLabel(range, currency = DEFAULT_CURRENCY, locale = DEFAULT_LOCALE) {
+  if (!range) {
+    return '';
+  }
+
+  const customLabel = typeof range.label === 'string' ? range.label.trim() : '';
+  if (customLabel) {
+    return customLabel;
+  }
+
+  return formatPriceRangeLabel(range, currency, locale);
+}
+
 export function getTodayIso() {
   const now = new Date();
   const year = now.getFullYear();

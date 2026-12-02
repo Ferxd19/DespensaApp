@@ -7,7 +7,9 @@ import {
   getAllPurchases,
   getAllStores,
   getBudget,
+  getCustomPriceRanges,
   saveBudget,
+  saveCustomPriceRanges,
   savePurchase,
   saveStore,
 } from './db.js';
@@ -28,6 +30,7 @@ import {
 
 const TOAST_DURATION_MS = 2800;
 const TOAST_EXIT_MS = 400;
+const CUSTOM_PRICE_RANGE_ID_PREFIX = 'custom-';
 const OFFLINE_BANNER_TEXT = 'Sin conexión. Tus compras se guardan en este dispositivo y se sincronizan al volver.';
 
 const NAV_TABS = [
@@ -45,6 +48,7 @@ const state = {
   budget: 0,
   stores: [],
   purchases: [],
+  customPriceRanges: [],
   filters: {
     storeId: '',
     rangeId: '',
@@ -317,6 +321,54 @@ function openBudgetEditor() {
   });
 }
 
+function findCustomPriceRange(rangeId) {
+  return state.customPriceRanges.find((item) => item.id === rangeId) || null;
+}
+
+function openDeletePriceRangeConfirm(range) {
+  modalManager.openConfirmDeleteModal({
+    kind: 'priceRange',
+    onConfirm: async () => {
+      const nextRanges = state.customPriceRanges.filter((item) => item.id !== range.id);
+      state.customPriceRanges = await saveCustomPriceRanges(nextRanges);
+      if (state.filters.rangeId === range.id) {
+        state.filters.rangeId = '';
+      }
+      renderCurrentView();
+      showToast('Filtro eliminado');
+    },
+  });
+}
+
+function openPriceRangeForm(range = null) {
+  modalManager.openPriceRangeModal({
+    range,
+    currency: state.config.currency,
+    locale: state.config.locale,
+    onSave: async ({ min, max, label }) => {
+      const isEditing = Boolean(range);
+      const record = {
+        id: isEditing ? range.id : `${CUSTOM_PRICE_RANGE_ID_PREFIX}${generateId()}`,
+        label,
+        min,
+        max,
+        isCustom: true,
+        inclusiveMax: true,
+      };
+
+      const nextRanges = isEditing
+        ? state.customPriceRanges.map((item) => (item.id === range.id ? record : item))
+        : [...state.customPriceRanges, record];
+
+      state.customPriceRanges = await saveCustomPriceRanges(nextRanges);
+      state.filters.rangeId = record.id;
+      renderCurrentView();
+      showToast(isEditing ? 'Filtro actualizado' : 'Filtro guardado');
+    },
+    onDelete: range ? (targetRange) => openDeletePriceRangeConfirm(targetRange) : null,
+  });
+}
+
 async function handleSyncClick() {
   if (state.isSyncing) return;
 
@@ -384,6 +436,19 @@ function handleViewAction(actionEl) {
       state.filters.rangeId = actionEl.dataset.rangeId || '';
       renderCurrentView();
       break;
+    case 'new-price-range':
+      openPriceRangeForm(null);
+      break;
+    case 'edit-price-range': {
+      const customRange = findCustomPriceRange(actionEl.dataset.rangeId || '');
+      if (customRange) openPriceRangeForm(customRange);
+      break;
+    }
+    case 'delete-price-range': {
+      const customRange = findCustomPriceRange(actionEl.dataset.rangeId || '');
+      if (customRange) openDeletePriceRangeConfirm(customRange);
+      break;
+    }
     case 'new-store':
       openStoreForm(null);
       break;
@@ -489,14 +554,16 @@ async function initApp() {
 
   try {
     state.config = await loadAppConfig();
-    const [budget, stores, purchases] = await Promise.all([
+    const [budget, stores, purchases, customPriceRanges] = await Promise.all([
       getBudget(state.config.defaultBudget),
       getAllStores(),
       getAllPurchases(),
+      getCustomPriceRanges(),
     ]);
     state.budget = budget;
     state.stores = stores;
     state.purchases = purchases;
+    state.customPriceRanges = customPriceRanges;
     renderSyncButton();
     renderCurrentView();
   } catch (error) {

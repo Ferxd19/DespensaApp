@@ -11,6 +11,9 @@ const INDEX_PURCHASES_DATE = 'by_fecha';
 const INDEX_PURCHASES_SYNC = 'by_estadoSync';
 
 const BUDGET_SETTING_KEY = 'budget';
+const CUSTOM_PRICE_RANGES_KEY = 'customPriceRanges';
+const MAX_CUSTOM_RANGE_LABEL_LENGTH = 40;
+const CENTS_SCALE = 100;
 const STORE_LOCALE = 'es-MX';
 const UUID_BYTE_LENGTH = 16;
 
@@ -64,6 +67,78 @@ function toCleanStoreRecord(store) {
     nombre: String(store.nombre || '').trim(),
     creadaEn: String(store.creadaEn || ''),
     actualizadaEn: String(store.actualizadaEn || ''),
+  };
+}
+
+function parseOptionalRangeBound(value) {
+  if (value === null || value === undefined) {
+    return null;
+  }
+
+  let numeric;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) {
+      return null;
+    }
+    numeric = Number(trimmed);
+  } else if (typeof value === 'number') {
+    numeric = value;
+  } else {
+    return Number.NaN;
+  }
+
+  if (!Number.isFinite(numeric) || numeric < 0) {
+    return Number.NaN;
+  }
+
+  const scaled = Math.round(numeric * CENTS_SCALE);
+  if (!Number.isSafeInteger(scaled)) {
+    return Number.NaN;
+  }
+
+  return scaled / CENTS_SCALE;
+}
+
+function normalizeCustomPriceRange(raw) {
+  if (!raw || typeof raw !== 'object') {
+    return null;
+  }
+
+  const id = typeof raw.id === 'string' ? raw.id.trim() : '';
+  if (!id) {
+    return null;
+  }
+
+  const min = parseOptionalRangeBound(raw.min);
+  const max = parseOptionalRangeBound(raw.max);
+  if (Number.isNaN(min) || Number.isNaN(max)) {
+    return null;
+  }
+
+  if (min === null && max === null) {
+    return null;
+  }
+
+  if (min !== null && max !== null && min > max) {
+    return null;
+  }
+
+  if (max !== null && max <= 0) {
+    return null;
+  }
+
+  const label = typeof raw.label === 'string'
+    ? raw.label.trim().slice(0, MAX_CUSTOM_RANGE_LABEL_LENGTH)
+    : '';
+
+  return {
+    id,
+    label,
+    min,
+    max,
+    isCustom: true,
+    inclusiveMax: true,
   };
 }
 
@@ -226,6 +301,64 @@ export async function saveBudget(amount) {
   const tx = db.transaction(STORE_SETTINGS, 'readwrite');
   tx.objectStore(STORE_SETTINGS).put(record);
   await transactionDone(tx);
+}
+
+export async function getCustomPriceRanges() {
+  const db = await openDatabase();
+  const tx = db.transaction(STORE_SETTINGS, 'readonly');
+  const record = await requestToPromise(tx.objectStore(STORE_SETTINGS).get(CUSTOM_PRICE_RANGES_KEY));
+  await transactionDone(tx);
+
+  if (!record || !Array.isArray(record.ranges)) {
+    return [];
+  }
+
+  const seenIds = new Set();
+  const validRanges = [];
+
+  for (const rawRange of record.ranges) {
+    const normalized = normalizeCustomPriceRange(rawRange);
+    if (!normalized || seenIds.has(normalized.id)) {
+      continue;
+    }
+    seenIds.add(normalized.id);
+    validRanges.push(normalized);
+  }
+
+  return validRanges;
+}
+
+export async function saveCustomPriceRanges(ranges) {
+  if (!Array.isArray(ranges)) {
+    throw new TypeError('La lista de filtros personalizados debe ser un arreglo.');
+  }
+
+  const seenIds = new Set();
+  const cleanRanges = [];
+
+  for (const rawRange of ranges) {
+    const normalized = normalizeCustomPriceRange(rawRange);
+    if (!normalized) {
+      throw new TypeError('Uno de los filtros de precio personalizados tiene datos inválidos.');
+    }
+    if (seenIds.has(normalized.id)) {
+      throw new TypeError('Los filtros de precio personalizados no pueden repetir identificador.');
+    }
+    seenIds.add(normalized.id);
+    cleanRanges.push(normalized);
+  }
+
+  const record = {
+    key: CUSTOM_PRICE_RANGES_KEY,
+    ranges: cleanRanges,
+    updatedAt: new Date().toISOString(),
+  };
+
+  const db = await openDatabase();
+  const tx = db.transaction(STORE_SETTINGS, 'readwrite');
+  tx.objectStore(STORE_SETTINGS).put(record);
+  await transactionDone(tx);
+  return cleanRanges;
 }
 
 export async function getPendingPurchases() {
